@@ -1,0 +1,1038 @@
+openapi: 3.0.3
+info:
+  title: Ordian Storage API
+  description: |
+    S3-compatible object storage for AI agents with x402 micropayments.
+    
+    Ordian Storage provides instant access to persistent storage infrastructure 
+    specifically designed for autonomous AI agents. No API keys, no credit cards, 
+    no human signup - just pay-per-use via x402 micropayments.
+    
+    ## Authentication
+    
+    All requests must include a valid x402 payment in the `X-Payment` header:
+    ```
+    X-Payment: x402:<signature>:<amount>:<nonce>
+    ```
+    
+    ## Pricing
+    
+    - **Storage**: $0.018/GB/month (hot), $0.009/GB/month (warm), $0.004/GB/month (cold)
+    - **PUT/POST**: $6.00 per million requests
+    - **GET/HEAD**: $0.50 per million requests  
+    - **LIST**: $1.00 per million requests
+    - **DELETE**: Free
+    - **Data Transfer**: Free (no egress charges)
+  version: 1.0.0
+  contact:
+    name: Ordian Storage Support
+    url: https://ordian.ai/support
+    email: storage@ordian.ai
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://storage-api.ordian.ai
+    description: Production server
+  - url: https://storage-api-testnet.ordian.ai
+    description: Testnet server
+  - url: http://localhost:3000
+    description: Local development
+
+tags:
+  - name: buckets
+    description: Bucket management operations
+  - name: objects
+    description: Object storage operations
+  - name: multipart
+    description: Multipart upload operations
+  - name: presigned
+    description: Presigned URL generation
+  - name: admin
+    description: Administrative operations
+
+paths:
+  # Bucket Operations
+  /:
+    get:
+      tags: [buckets]
+      summary: List buckets
+      description: List all buckets owned by the requesting wallet
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      responses:
+        '200':
+          description: List of buckets
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/ListBucketsResult'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: LIST
+        cost_per_million: 1.00
+
+  /{bucket}:
+    parameters:
+      - $ref: '#/components/parameters/Bucket'
+    put:
+      tags: [buckets]
+      summary: Create bucket
+      description: Create a new bucket (automatically scoped to wallet address)
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: X-Storage-Class
+          in: header
+          description: Default storage class for bucket
+          schema:
+            type: string
+            enum: [hot, warm, cold]
+            default: hot
+        - name: X-Bucket-TTL
+          in: header
+          description: Auto-cleanup TTL in seconds
+          schema:
+            type: integer
+            minimum: 3600
+            maximum: 31536000
+      responses:
+        '200':
+          description: Bucket created successfully
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/CreateBucketConfiguration'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '409':
+          $ref: '#/components/responses/BucketAlreadyExists'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: PUT
+        cost_per_million: 6.00
+
+    head:
+      tags: [buckets]
+      summary: Head bucket
+      description: Check if bucket exists and get metadata
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      responses:
+        '200':
+          description: Bucket exists
+          headers:
+            X-Bucket-Region:
+              schema:
+                type: string
+                example: us-east-1
+            X-Bucket-Storage-Class:
+              schema:
+                type: string
+                enum: [hot, warm, cold]
+            X-Bucket-Object-Count:
+              schema:
+                type: integer
+            X-Bucket-Size-Bytes:
+              schema:
+                type: integer
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchBucket'
+      x-pricing:
+        operation: GET
+        cost_per_million: 0.50
+
+    delete:
+      tags: [buckets]
+      summary: Delete bucket
+      description: Delete an empty bucket
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      responses:
+        '204':
+          description: Bucket deleted successfully
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchBucket'
+        '409':
+          $ref: '#/components/responses/BucketNotEmpty'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: DELETE
+        cost_per_million: 0
+
+    get:
+      tags: [objects]
+      summary: List objects
+      description: List objects in a bucket with pagination
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: list-type
+          in: query
+          description: List API version (always use 2)
+          required: true
+          schema:
+            type: integer
+            enum: [2]
+        - name: prefix
+          in: query
+          description: Filter objects by key prefix
+          schema:
+            type: string
+        - name: delimiter
+          in: query
+          description: Group objects by delimiter
+          schema:
+            type: string
+            maxLength: 1
+        - name: max-keys
+          in: query
+          description: Maximum objects to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1000
+        - name: continuation-token
+          in: query
+          description: Pagination token for next page
+          schema:
+            type: string
+        - name: start-after
+          in: query
+          description: List objects after this key
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of objects
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/ListBucketResult'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchBucket'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: LIST
+        cost_per_million: 1.00
+
+  # Object Operations
+  /{bucket}/{key}:
+    parameters:
+      - $ref: '#/components/parameters/Bucket'
+      - $ref: '#/components/parameters/Key'
+    put:
+      tags: [objects]
+      summary: Put object
+      description: Store an object in a bucket
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: Content-Type
+          in: header
+          description: MIME type of the object
+          schema:
+            type: string
+            default: application/octet-stream
+        - name: Content-Length
+          in: header
+          description: Size of the object in bytes
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 5497558138880  # 5TB
+        - name: X-Storage-Class
+          in: header
+          description: Storage class for this object
+          schema:
+            type: string
+            enum: [hot, warm, cold]
+            default: hot
+        - name: X-Object-TTL
+          in: header
+          description: Auto-delete TTL in seconds
+          schema:
+            type: integer
+            minimum: 3600
+            maximum: 31536000
+      requestBody:
+        description: Object data
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+          '*/*':
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Object stored successfully
+          headers:
+            ETag:
+              schema:
+                type: string
+                example: '"d41d8cd98f00b204e9800998ecf8427e"'
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/PutObjectResult'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchBucket'
+        '413':
+          $ref: '#/components/responses/EntityTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: PUT
+        cost_per_million: 6.00
+
+    get:
+      tags: [objects]
+      summary: Get object
+      description: Retrieve an object from a bucket
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: Range
+          in: header
+          description: Byte range to retrieve
+          schema:
+            type: string
+            pattern: '^bytes=\d+-\d*$'
+            example: 'bytes=200-1023'
+        - name: If-Modified-Since
+          in: header
+          description: Conditional GET based on modification time
+          schema:
+            type: string
+            format: date-time
+        - name: If-None-Match
+          in: header
+          description: Conditional GET based on ETag
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Object retrieved successfully
+          headers:
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: integer
+            ETag:
+              schema:
+                type: string
+            Last-Modified:
+              schema:
+                type: string
+                format: date-time
+            X-Storage-Class:
+              schema:
+                type: string
+                enum: [hot, warm, cold]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial content (range request)
+          headers:
+            Content-Range:
+              schema:
+                type: string
+                example: 'bytes 200-1023/1024'
+        '304':
+          description: Not modified (conditional GET)
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchKey'
+        '416':
+          description: Range not satisfiable
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: GET
+        cost_per_million: 0.50
+
+    head:
+      tags: [objects]
+      summary: Head object
+      description: Get object metadata without downloading content
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      responses:
+        '200':
+          description: Object metadata
+          headers:
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: integer
+            ETag:
+              schema:
+                type: string
+            Last-Modified:
+              schema:
+                type: string
+                format: date-time
+            X-Storage-Class:
+              schema:
+                type: string
+                enum: [hot, warm, cold]
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchKey'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: GET
+        cost_per_million: 0.50
+
+    delete:
+      tags: [objects]
+      summary: Delete object
+      description: Remove an object from a bucket
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      responses:
+        '204':
+          description: Object deleted successfully
+          headers:
+            X-Amz-Delete-Marker:
+              schema:
+                type: boolean
+                example: true
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchKey'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: DELETE
+        cost_per_million: 0
+
+  # Multipart Upload Operations
+  /{bucket}/{key}?uploads:
+    parameters:
+      - $ref: '#/components/parameters/Bucket'
+      - $ref: '#/components/parameters/Key'
+    post:
+      tags: [multipart]
+      summary: Initiate multipart upload
+      description: Start a multipart upload for large objects
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: Content-Type
+          in: header
+          description: MIME type of the final object
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Multipart upload initiated
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/InitiateMultipartUploadResult'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchBucket'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: PUT
+        cost_per_million: 6.00
+
+  /{bucket}/{key}?partNumber={partNumber}&uploadId={uploadId}:
+    parameters:
+      - $ref: '#/components/parameters/Bucket'
+      - $ref: '#/components/parameters/Key'
+      - name: partNumber
+        in: query
+        description: Part number (1 to 10000)
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10000
+      - name: uploadId
+        in: query
+        description: Multipart upload ID
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [multipart]
+      summary: Upload part
+      description: Upload a part of a multipart upload
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: Content-Length
+          in: header
+          description: Size of this part in bytes
+          required: true
+          schema:
+            type: integer
+            minimum: 5242880  # 5MB minimum
+            maximum: 5368709120  # 5GB maximum
+      requestBody:
+        description: Part data
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Part uploaded successfully
+          headers:
+            ETag:
+              schema:
+                type: string
+                example: '"7d865e959b2466918c9863afca942d0f"'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          description: No such upload or bucket
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: PUT
+        cost_per_million: 6.00
+
+  /{bucket}/{key}?uploadId={uploadId}:
+    parameters:
+      - $ref: '#/components/parameters/Bucket'
+      - $ref: '#/components/parameters/Key'
+      - name: uploadId
+        in: query
+        description: Multipart upload ID
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [multipart]
+      summary: Complete multipart upload
+      description: Complete a multipart upload
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      requestBody:
+        description: List of uploaded parts
+        required: true
+        content:
+          application/xml:
+            schema:
+              $ref: '#/components/schemas/CompleteMultipartUpload'
+      responses:
+        '200':
+          description: Multipart upload completed
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/CompleteMultipartUploadResult'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          description: No such upload or bucket
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: PUT
+        cost_per_million: 6.00
+
+    delete:
+      tags: [multipart]
+      summary: Abort multipart upload
+      description: Abort a multipart upload and free up storage
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      responses:
+        '204':
+          description: Multipart upload aborted
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          description: No such upload or bucket
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: DELETE
+        cost_per_million: 0
+
+  # Presigned URL Operations
+  /{bucket}/{key}?presign:
+    parameters:
+      - $ref: '#/components/parameters/Bucket'
+      - $ref: '#/components/parameters/Key'
+    post:
+      tags: [presigned]
+      summary: Generate presigned URL
+      description: Generate a temporary public URL for object access
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+        - name: expires
+          in: query
+          description: URL expiry time in seconds
+          required: true
+          schema:
+            type: integer
+            minimum: 60
+            maximum: 604800  # 7 days
+        - name: method
+          in: query
+          description: HTTP method for the presigned URL
+          required: true
+          schema:
+            type: string
+            enum: [GET, PUT, POST, DELETE]
+      responses:
+        '200':
+          description: Presigned URL generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresignedURL'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '404':
+          $ref: '#/components/responses/NoSuchBucket'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-pricing:
+        operation: LIST
+        cost_per_million: 1.00
+
+  # Admin Operations
+  /health:
+    get:
+      tags: [admin]
+      summary: Health check
+      description: Check API health status
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Service unavailable
+
+  /status:
+    get:
+      tags: [admin]
+      summary: API status
+      description: Get API configuration and status
+      responses:
+        '200':
+          description: API status information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+
+  /pricing:
+    get:
+      tags: [admin]
+      summary: Get operation pricing
+      description: Calculate cost for a specific operation
+      parameters:
+        - name: operation
+          in: query
+          description: Operation type
+          required: true
+          schema:
+            type: string
+            enum: [PUT, GET, LIST, DELETE]
+        - name: bytes
+          in: query
+          description: Number of bytes for operation
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Operation cost
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingResponse'
+        '400':
+          description: Invalid parameters
+
+components:
+  parameters:
+    XPayment:
+      name: X-Payment
+      in: header
+      description: x402 payment signature for this operation
+      required: true
+      schema:
+        type: string
+        pattern: '^x402:[a-zA-Z0-9+/=]+:[0-9.]+:[0-9]+$'
+        example: 'x402:0x1234567890abcdef...:0.000006:1647814800'
+    
+    Bucket:
+      name: bucket
+      in: path
+      description: Bucket name (automatically scoped to wallet)
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9\-]*[a-z0-9]$'
+        minLength: 3
+        maxLength: 63
+    
+    Key:
+      name: key
+      in: path
+      description: Object key (path within bucket)
+      required: true
+      schema:
+        type: string
+        maxLength: 1024
+
+  responses:
+    PaymentRequired:
+      description: Valid x402 payment required
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example: |
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Error>
+              <Code>PaymentRequired</Code>
+              <Message>Valid x402 payment required</Message>
+              <RequestId>12345-67890-abcdef</RequestId>
+            </Error>
+
+    NoSuchBucket:
+      description: The specified bucket does not exist
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    NoSuchKey:
+      description: The specified key does not exist
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    BucketAlreadyExists:
+      description: Bucket already exists
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    BucketNotEmpty:
+      description: Cannot delete non-empty bucket
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    EntityTooLarge:
+      description: Object too large (max 5TB)
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/xml:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    # S3 Compatible Responses
+    ListBucketsResult:
+      type: object
+      xml:
+        name: ListAllMyBucketsResult
+        namespace: http://s3.amazonaws.com/doc/2006-03-01/
+      properties:
+        Owner:
+          type: object
+          properties:
+            ID:
+              type: string
+              description: Wallet address
+            DisplayName:
+              type: string
+              description: Wallet address
+        Buckets:
+          type: object
+          properties:
+            Bucket:
+              type: array
+              items:
+                type: object
+                properties:
+                  Name:
+                    type: string
+                  CreationDate:
+                    type: string
+                    format: date-time
+
+    ListBucketResult:
+      type: object
+      xml:
+        name: ListBucketResult
+        namespace: http://s3.amazonaws.com/doc/2006-03-01/
+      properties:
+        Name:
+          type: string
+          description: Bucket name
+        Prefix:
+          type: string
+          description: Object key prefix filter
+        KeyCount:
+          type: integer
+          description: Number of objects returned
+        MaxKeys:
+          type: integer
+          description: Maximum objects per page
+        IsTruncated:
+          type: boolean
+          description: Whether more objects exist
+        NextContinuationToken:
+          type: string
+          description: Token for next page
+        Contents:
+          type: array
+          items:
+            type: object
+            properties:
+              Key:
+                type: string
+              LastModified:
+                type: string
+                format: date-time
+              ETag:
+                type: string
+              Size:
+                type: integer
+              StorageClass:
+                type: string
+                enum: [hot, warm, cold]
+
+    CreateBucketConfiguration:
+      type: object
+      xml:
+        name: CreateBucketConfiguration
+      properties:
+        LocationConstraint:
+          type: string
+          example: us-east-1
+
+    PutObjectResult:
+      type: object
+      xml:
+        name: PutObjectResult
+      properties:
+        Location:
+          type: string
+          description: Object location
+        Bucket:
+          type: string
+          description: Bucket name
+        Key:
+          type: string
+          description: Object key
+        ETag:
+          type: string
+          description: Object ETag
+
+    InitiateMultipartUploadResult:
+      type: object
+      xml:
+        name: InitiateMultipartUploadResult
+        namespace: http://s3.amazonaws.com/doc/2006-03-01/
+      properties:
+        Bucket:
+          type: string
+        Key:
+          type: string
+        UploadId:
+          type: string
+
+    CompleteMultipartUpload:
+      type: object
+      xml:
+        name: CompleteMultipartUpload
+        namespace: http://s3.amazonaws.com/doc/2006-03-01/
+      properties:
+        Part:
+          type: array
+          items:
+            type: object
+            properties:
+              ETag:
+                type: string
+              PartNumber:
+                type: integer
+
+    CompleteMultipartUploadResult:
+      type: object
+      xml:
+        name: CompleteMultipartUploadResult
+        namespace: http://s3.amazonaws.com/doc/2006-03-01/
+      properties:
+        Location:
+          type: string
+        Bucket:
+          type: string
+        Key:
+          type: string
+        ETag:
+          type: string
+
+    Error:
+      type: object
+      xml:
+        name: Error
+      properties:
+        Code:
+          type: string
+          description: Error code
+        Message:
+          type: string
+          description: Error message
+        BucketName:
+          type: string
+          description: Bucket name (if applicable)
+        Key:
+          type: string
+          description: Object key (if applicable)
+        RequestId:
+          type: string
+          description: Unique request identifier
+        HostId:
+          type: string
+          description: Host identifier
+
+    # Ordian-Specific Responses
+    PresignedURL:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Temporary public URL
+        expires:
+          type: string
+          format: date-time
+          description: URL expiry time
+        method:
+          type: string
+          enum: [GET, PUT, POST, DELETE]
+          description: HTTP method
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+        version:
+          type: string
+          example: '1.0.0'
+        services:
+          type: object
+          properties:
+            minio:
+              type: string
+              enum: [healthy, unhealthy]
+            database:
+              type: string
+              enum: [healthy, unhealthy]
+            payment_verifier:
+              type: string
+              enum: [healthy, unhealthy]
+        timestamp:
+          type: string
+          format: date-time
+
+    StatusResponse:
+      type: object
+      properties:
+        api_version:
+          type: string
+          example: 'v1'
+        payment_network:
+          type: string
+          example: 'base-mainnet'
+        supported_currencies:
+          type: array
+          items:
+            type: string
+            example: 'USDC'
+        rate_limits:
+          type: object
+          properties:
+            requests_per_second:
+              type: integer
+              example: 100
+            requests_per_minute:
+              type: integer
+              example: 1000
+        storage_classes:
+          type: array
+          items:
+            type: string
+            enum: [hot, warm, cold]
+        max_object_size:
+          type: string
+          example: '5TB'
+        max_multipart_size:
+          type: string
+          example: '50TB'
+
+    PricingResponse:
+      type: object
+      properties:
+        operation:
+          type: string
+          enum: [PUT, GET, LIST, DELETE]
+        cost_usdc:
+          type: string
+          description: Cost in USDC for this operation
+          example: '0.000006'
+        pricing_tier:
+          type: string
+          description: Pricing model used
+          example: 'standard'
+        
+security: []

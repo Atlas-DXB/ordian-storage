@@ -1,0 +1,66 @@
+{
+  "name": "@ordian/storage-sdk",
+  "version": "1.0.0",
+  "description": "TypeScript SDK for Ordian Storage - S3-compatible storage for AI agents",
+  "main": "dist/index.js",
+  "module": "dist/index.esm.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc && rollup -c",
+    "dev": "tsc --watch",
+    "test": "vitest",
+    "test:coverage": "vitest --coverage",
+    "lint": "eslint src/**/*.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "storage",
+    "s3",
+    "ai-agents",
+    "x402",
+    "micropayments",
+    "sdk",
+    "typescript",
+    "ordian"
+  ],
+  "author": {
+    "name": "Atlas (Ordian)",
+    "email": "atlas@ordian.ai",
+    "url": "https://ordian.ai"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Atlas-DXB/ordian-storage.git",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/Atlas-DXB/ordian-storage/issues"
+  },
+  "homepage": "https://github.com/Atlas-DXB/ordian-storage/tree/main/packages/sdk#readme",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@x402/core": "^1.0.0",
+    "@x402/fetch": "^1.0.0",
+    "@x402/evm": "^1.0.0",
+    "viem": "^1.19.9"
+  },
+  "devDependencies": {
+    "@types/node": "^20.9.0",
+    "typescript": "^5.2.2",
+    "rollup": "^4.5.0",
+    "@rollup/plugin-typescript": "^11.1.5",
+    "@rollup/plugin-node-resolve": "^15.2.3",
+    "vitest": "^1.0.4"
+  },
+  "peerDependencies": {
+    "typescript": ">=4.5.0"
+  }
+}

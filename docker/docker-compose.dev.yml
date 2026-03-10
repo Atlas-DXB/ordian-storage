@@ -1,0 +1,113 @@
+version: '3.8'
+
+services:
+  # MinIO for local development
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ordian-dev
+      MINIO_ROOT_PASSWORD: ordian-dev-secret
+    volumes:
+      - minio_dev_data:/data
+    networks:
+      - ordian_dev
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Redis for development caching
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_dev_data:/data
+    networks:
+      - ordian_dev
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 3s
+      retries: 5
+
+  # Local x402 payment verifier (mock for development)
+  x402-verifier:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ../mock/x402-responses:/usr/share/nginx/html:ro
+    networks:
+      - ordian_dev
+    restart: unless-stopped
+
+  # ClamAV for malware scanning (development)
+  clamav:
+    image: clamav/clamav:stable_base
+    ports:
+      - "3310:3310"
+    volumes:
+      - clamav_dev_data:/var/lib/clamav
+    networks:
+      - ordian_dev
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"  # Disable auto-updates in dev
+    healthcheck:
+      test: ["CMD", "clamdscan", "--ping", "1"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+
+  # Prometheus for local monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.console.libraries=/etc/prometheus/console_libraries
+      - --web.console.templates=/etc/prometheus/consoles
+      - --web.enable-lifecycle
+      - --web.enable-admin-api
+    ports:
+      - "9090:9090"
+    volumes:
+      - ../monitoring/prometheus-dev.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_dev_data:/prometheus
+    networks:
+      - ordian_dev
+    restart: unless-stopped
+
+  # Local webhook receiver for testing
+  webhook-receiver:
+    image: tarampampam/webhook-tester:latest
+    ports:
+      - "8081:8080"
+    environment:
+      LISTEN_PORT: 8080
+    networks:
+      - ordian_dev
+    restart: unless-stopped
+
+networks:
+  ordian_dev:
+    driver: bridge
+
+volumes:
+  minio_dev_data:
+    driver: local
+  redis_dev_data:
+    driver: local
+  clamav_dev_data:
+    driver: local
+  prometheus_dev_data:
+    driver: local
